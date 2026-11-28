@@ -122,7 +122,3 @@ with col1:
 with col2:
     if st.button("ℹ️ درباره ما", width="stretch"):
         st.switch_page("about_us.py")
-
-st.divider()
-
-st.info("برای ورود به بخش‌های مختلف برنامه از دکمه‌های بالا استفاده کنید.")
