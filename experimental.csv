@@ -1,0 +1,4 @@
+field,study_hours,study_days,math_tests,physics_tests,chemistry_tests,biology_tests,literature_tests,arabic_tests,philosophy_tests,sociology_tests,economics_tests,rank
+empirical,8,6,60,80,100,200,0,0,0,0,0,2500
+math,9,6,250,150,100,0,0,0,0,0,0,1800
+humanic,8,6,0,0,0,0,150,100,80,120,50,3000
