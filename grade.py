@@ -17,10 +17,11 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 
 from sklearn.ensemble import RandomForestRegressor
-
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import (
     KFold,
-    GridSearchCV
+    GridSearchCV,
+    cross_val_score
 )
 
 
@@ -216,10 +217,9 @@ with st.container(border=True):
     if st.button("تخمین رتبه با وضعیت مطالعه خود"):
 
         @st.cache_resource(show_spinner="در حال آموزش مدل (فقط بار اول)...")
-        def model_data():
-
-            df = pd.DataFrame(data)
-
+        def model_data(df):
+            # دادهها را بهعنوان آرگومان میگیریم تا با تغییر experimental.csv
+            # کش هم بهصورت خودکار باطل شود و مدل قدیمی نمایش داده نشود.
             x = df[
                 [
                     "field",
@@ -274,25 +274,28 @@ with st.container(border=True):
                 ("preprocessor", preproc),
 
                 ("regression", RandomForestRegressor(
-                    n_estimators=100,
-                    max_depth=5,
-                    random_state=40
+                    n_estimators=300,
+                    max_depth=10,
+                    min_samples_split=2,
+                    min_samples_leaf=1,
+                    max_features=1.0,
+                    random_state=40,
+                    n_jobs=-1
                 )),
             ])
 
-            n_samples = len(x)
-
             k_fold = KFold(
-                n_splits=min(2, n_samples),
+                n_splits=5,
                 shuffle=True,
                 random_state=40
             )
 
             param_grid = {
-                "regression__n_estimators": [200, 250, 300],
-                "regression__max_depth": [1, 2, 3, 4, 5],
-                "regression__min_samples_split": [2],
-                "regression__min_samples_leaf": [1]
+                "regression__n_estimators": [100, 150, 50],
+                "regression__max_depth": [20, 10, 30, None],
+                "regression__min_samples_split": [2, 5, 1],
+                "regression__min_samples_leaf": [1, 2],
+                "regression__max_features": [1.0]
             }
 
             grid_search = GridSearchCV(
@@ -332,7 +335,7 @@ with st.container(border=True):
         }])
 
 
-        model = model_data()
+        model = model_data(data)
 
         # رتبه پیش‌بینی‌شده
         predicted_rank = model.best_estimator_.predict(new_data)[0]
@@ -341,46 +344,86 @@ with st.container(border=True):
 
         st.subheader("نتیجه تخمین شما")
 
-        col1, col2 = st.columns(2)
-
-        with col1:
-            st.metric(
-                "رتبه تخمینی شما",
-                f"{predicted_rank:,.0f}"
-            )
-
-        with col2:
-            best = model.best_params_
-
-            st.metric(
-                "بهترین عمق درخت",
-                str(best.get("regression__max_depth", "-"))
-            )
-
-
         # خطای مدل
         cv_mae = -model.best_score_
+        low = max(1, predicted_rank - cv_mae)
+        high = predicted_rank + cv_mae
 
-        st.info(
-            f"میانگین خطای مدل (MAE): حدود {cv_mae:,.0f} رتبه"
-        )
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric("رتبه تخمینی", f"{predicted_rank:,.0f}")
+
+        with col2:
+            st.metric("خطای میانگین (MAE)", f"{cv_mae:,.2f}")
+
+        with col3:
+            st.metric("بازه تخمین", f"{low:,.0f} – {high:,.0f}")
 
         st.caption(
-            f"رتبه تخمینی شما بین "
-            f"{max(1, predicted_rank - cv_mae):,.0f} "
-            f"تا {predicted_rank + cv_mae:,.0f} است."
+            f"با توجه به خطای مدل، رتبه واقعی شما احتمالاً بین "
+            f"{low:,.2f} و {high:,.2f} است."
         )
 
+        # خلاصه ورودیها
+        with st.container(border=True):
+            st.markdown("### خلاصه اطلاعات ورودی")
+            total_tests = (
+                math_tests + physics_tests + chemistry_tests + biology_tests
+                + literature_tests + arabic_tests + philosophy_tests
+                + sociology_tests + economics_tests
+            )
+            summary = pd.DataFrame(
+                {
+                    "مقدار": [
+                        selection_field,
+                        f"{study_hours} ساعت",
+                        f"{study_days} روز در هفته",
+                        f"{total_tests} تست",
+                    ]
+                },
+                index=[
+                    "رشته",
+                    "ساعت مطالعه روزانه",
+                    "روزهای مطالعه هفتگی",
+                    "مجموع تستها",
+                ],
+            )
+            st.table(summary)
 
-        # ساعات مطالعه روزانه
-        needed_hours = (
-            predicted_rank / max(study_hours, 1)
-        ) / 30
+        # نمودار توزیع تستها
+        subject_stats = {
+            "ریاضی": math_tests,
+            "فیزیک": physics_tests,
+            "شیمی": chemistry_tests,
+            "زیست": biology_tests,
+            "ادبیات": literature_tests,
+            "عربی": arabic_tests,
+            "فلسفه": philosophy_tests,
+            "جامعهای": sociology_tests,
+            "اقتصاد": economics_tests,
+        }
+        subject_stats = {k: v for k, v in subject_stats.items() if v > 0}
+        if subject_stats:
+            st.markdown("### توزیع تستهای زده شده")
+            st.bar_chart(pd.Series(subject_stats, name="تعداد تست"))
 
-        st.write(
-            f"میانگین ساعت مطالعه روزانه فعلی شما: **{study_hours} ساعت**"
-        )
+        # تفسیر و پیشنهاد
+        if cv_mae < 100:
+            st.success(
+                "خطای مدل دو رقمی است و تخمین از دقت قابل قبولی برخوردار است."
+            )
+        else:
+            st.warning(
+                f"خطای مدل {cv_mae:,.2f} رتبه است؛ تخمین را بااحتیاط در نظر بگیرید."
+            )
 
+        if study_hours < 6:
+            st.info("پیشنهاد: ساعات مطالعه روزانه خودرا حداقل به ۶ ساعت برسانید.")
+        elif study_days < 4:
+            st.info("پیشنهاد: تعداد روزهای مطالعه هفتگی خودرا افزایش دهید.")
+        else:
+            st.info("پیشنهاد: تعداد تستهای دروس ضعیفتر را افزایش دهید.")
 
         # جزئیات مدل
         with st.expander("📈 جزئیات بیشتر مدل"):
@@ -406,6 +449,25 @@ with st.container(border=True):
                 f"{model.best_index_ + 1} "
                 f"از {len(cv_results['params'])}"
             )
-            
+
+        # گزارش قابل دانلود
+        report = (
+            f"گزارش تخمین رتبه\n"
+            f"================\n"
+            f"رشته: {selection_field}\n"
+            f"ساعت مطالعه روزانه: {study_hours}\n"
+            f"روزهای مطالعه هفتگی: {study_days}\n"
+            f"مجموع تستها: {total_tests}\n"
+            f"رتبه تخمینی: {predicted_rank:,.0f}\n"
+            f"بازه تخمین: {low:,.2f} تا {high:,.2f}\n"
+            f"میانگین خطا (MAE): {cv_mae:,.2f}\n"
+        )
+        st.download_button(
+            "📥 دانلود خلاصه نتایج",
+            data=report.encode("utf-8"),
+            file_name="self_assessment_report.txt",
+            mime="text/plain",
+        )
+
 if st.button("🏠 بازگشت به صفحه اصلی"):
     st.switch_page("home.py")
